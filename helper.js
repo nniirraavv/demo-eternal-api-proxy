@@ -42,13 +42,23 @@ function inferModuleAndAction(path, method) {
     let action = 'read';
     if (method === 'DELETE') action = 'delete';
     else if (method === 'PUT' || method === 'PATCH') action = 'update';
-    else if (lowerPath.includes('/create') || lowerPath.includes('/import')) action = 'create';
-    else if (method === 'POST' && /\/external\/products(\/)?$/.test(lowerPath)) action = 'read';
+    else if (method === 'POST') {
+        // Special case: products endpoint uses 'read' for POST
+        if (/\/external\/products(\/)?$/.test(lowerPath)) {
+            action = 'read';
+        } else {
+            // For all other POST requests to external APIs, use 'create'
+            action = 'create';
+        }
+    } else if (lowerPath.includes('/create') || lowerPath.includes('/import')) {
+        action = 'create';
+    }
     return { moduleName, action };
 }
 
 function hasPermission(scopes, moduleName, action) {
-    // console.log('[hasPermission] Scopes:', scopes, 'Module Name:', moduleName, 'Action:', action);
+    console.log(">>>>>>>>>>>>>>hasPermission>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>")
+    console.log('[hasPermission] Module Name:', moduleName, 'Action:', action);
     if (!Array.isArray(scopes)) return false;
     const normalizedModule = (moduleName || '').toLowerCase();
     const normalizedAction = (action || '').toLowerCase();
@@ -59,10 +69,18 @@ function hasPermission(scopes, moduleName, action) {
         create: ['create', 'import', 'add']
     };
     const accepted = aliases[normalizedAction] || [normalizedAction];
+    console.log('[hasPermission] Accepted>>>:', accepted);
     const moduleScope = scopes.find(s => (s.module || '').toLowerCase() === normalizedModule);
+    console.log('[hasPermission] Module Scope>>>:', moduleScope);
+    console.log('[hasPermission] Permissions:', moduleScope.permissions);
+
     if (!moduleScope || !Array.isArray(moduleScope.permissions)) return false;
     return moduleScope.permissions.some(p => {
         const key = String(p.key || '').toLowerCase();
+        console.log('[hasPermission] Key>>>:', key);
+        console.log('[hasPermission] Normalized Module:', normalizedModule);
+        console.log('[hasPermission] Permissions find:', accepted.some(a => key === `${normalizedModule}:${a}` || key === a));
+        console.log(">>>>>>>>>>>>>>>>>>>>Return>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>")
         return accepted.some(a => key === `${normalizedModule}:${a}` || key === a);
     });
 }
@@ -135,8 +153,12 @@ const verifyExternalApiKey = async (req, res, next) => {
         }
 
         // Check permissions
+        console.log(">>eq.originalUrl>>>>", req.originalUrl, req.method);
         const { moduleName, action } = inferModuleAndAction(req.originalUrl, req.method);
+        console.log('[verifyExternalApiKey] Module Name>>apiKeyDoc.scopes>>>>:', apiKeyDoc.scopes);
+        console.log('[verifyExternalApiKey] Module Name>>>>>>:', !hasPermission(apiKeyDoc.scopes, moduleName, action));
         if (!moduleName || !hasPermission(apiKeyDoc.scopes, moduleName, action)) {
+            console.log(">>>Inside IN>>>>>")
             return res.status(403).json({ status: 'error', message: `Permission denied for ${moduleName}:${action}`, code: 'FORBIDDEN' });
         }
 
@@ -144,6 +166,8 @@ const verifyExternalApiKey = async (req, res, next) => {
         req.externalApiKey = { id: String(apiKeyDoc._id), tenant: apiKeyDoc.tenant, scopes: apiKeyDoc.scopes };
         req.headers['x-external-tenant'] = apiKeyDoc.tenant;
         req.headers['x-external-apikey-id'] = String(apiKeyDoc._id);
+        // Forward scopes as JSON header so backend can use them
+        req.headers['x-external-scopes'] = JSON.stringify(apiKeyDoc.scopes);
         console.log(">>>>>NEXT>>>>>>>>>>>>>>>>>>>>>>");
         next();
     } catch (error) {
